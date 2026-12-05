@@ -127,7 +127,9 @@ impl<
 
         zone.fill_zone_data(all_tips);
 
-        let virtual_cd = zone.k_colouring(all_tips, k, None);
+        // Free search: no NCA is passed, so the anchor is freely selected from all parents.
+        let anchor = zone.find_selected_anchor(all_tips, k, None, None, false);
+        let virtual_cd: ColoringData = zone.diamond_coloring(all_tips, k, anchor, None, None);
         (zone, virtual_cd)
     }
 
@@ -340,33 +342,32 @@ mod tests {
     /// Verifies that `free_coloring` overrides the reachability store's chain
     /// parents and follows the max blue work path.
     ///
-    /// Reachability chain from X: X → Y → Z → A (low-work side)
-    /// Free search chain from X: X → C → B → A (max blue work side)
+    /// Agreeing parent chain from X: X → Y → Z → A (low-work side)
+    /// Free selection chain from X: X → C → B → A (high-work, but non-agreeing side)
     #[test]
     fn test_free_coloring() {
         let dag = TestDag::new();
         let all_tips = vec![dag.hash_x];
 
-        let (zone, virtual_cd) = dag.tie_breaker.free_coloring(dag.hash_a, &all_tips, 2);
+        let (zone, virtual_cd) = dag.tie_breaker.free_coloring(dag.hash_a, &all_tips, 0);
 
         // Verify the exact free search chain: X → C → B → A
-        assert_eq!(virtual_cd.selected_parent, dag.hash_x, "virtual selected parent must be X (max blue_work)");
+        assert_eq!(virtual_cd.selected_anchor, dag.hash_x, "virtual selected anchor must be X (max blue_work)");
         assert_eq!(
-            zone.get_data(dag.hash_x).unwrap().selected_parent,
+            zone.get_data(dag.hash_x).unwrap().selected_anchor,
             dag.hash_c,
-            "X's free-selected parent must be C (bw=3 > Y's bw=2)"
+            "X's free-selected anchor must be C (bw=3 > Y's bw=2)"
         );
-        assert_eq!(zone.get_data(dag.hash_c).unwrap().selected_parent, dag.hash_b, "C's free-selected parent must be B");
-        assert_eq!(zone.get_data(dag.hash_b).unwrap().selected_parent, dag.hash_a, "B's parent is genesis A");
+        assert_eq!(zone.get_data(dag.hash_c).unwrap().selected_anchor, dag.hash_b, "C's free-selected anchor must be B");
+        assert_eq!(zone.get_data(dag.hash_b).unwrap().selected_anchor, dag.hash_a, "B's anchor is genesis A");
 
-        // All 6 discovered blocks are blue within k=2 (D is dead-end, not discovered)
+        // All 4 discovered blocks are blue within k=0 (D is dead-end, not discovered)
         let blues: Vec<Hash> = ChainColoringIterator::new(&virtual_cd, dag.hash_a, &zone, &*dag.tie_breaker.headers_store).collect();
         assert_eq!(
             blues,
-            vec![dag.hash_x, dag.hash_c, dag.hash_y, dag.hash_z, dag.hash_b, dag.hash_a],
-            "6 zone blocks are blue, future-to-past"
+            vec![dag.hash_x, dag.hash_c, dag.hash_b, dag.hash_a],
+            "The exact blues X → C → B → A must be discovered by free search"
         );
-        assert!(!blues.contains(&dag.hash_d), "D is not discovered by zone traversal (dead-end)");
     }
 
     /// Verifies that `tie_break` is invariant to the order of subgroups in the
